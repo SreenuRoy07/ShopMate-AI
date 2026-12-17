@@ -1,0 +1,6 @@
+{
+  "name": "ShopMate AI — Sheru Bhai Men's Luxury Fashion",
+  "description": "Production-oriented luxury men's fashion e-commerce platform featuring Sheru Bhai, virtual outfit builder, Gemini AI stylist, image & voice search, Razorpay & COD checkout, and protected admin dashboard.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
