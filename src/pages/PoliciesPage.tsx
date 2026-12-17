@@ -1,16 +1,33 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { BackButton } from '../components/BackButton';
 
 export type PolicySection = 'faq' | 'shipping' | 'returns' | 'refunds' | 'privacy' | 'terms';
 
 interface PoliciesPageProps {
   initialSection?: PolicySection;
+  onSectionChange?: (section: PolicySection) => void;
+  onBack: () => void;
 }
 
-export const PoliciesPage: React.FC<PoliciesPageProps> = ({ initialSection = 'faq' }) => {
+export const PoliciesPage: React.FC<PoliciesPageProps> = ({
+  initialSection = 'faq',
+  onSectionChange,
+  onBack,
+}) => {
   const [section, setSection] = useState<PolicySection>(initialSection);
 
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  const handleSelectSection = (next: PolicySection) => {
+    setSection(next);
+    onSectionChange?.(next);
+  };
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-8 py-14">
+    <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12 sm:py-14">
+      <BackButton onClick={onBack} className="mb-5" />
       <div className="border-b border-[#E5DFD3] pb-6 mb-8">
         <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
           Client Care & Governance
@@ -34,7 +51,7 @@ export const PoliciesPage: React.FC<PoliciesPageProps> = ({ initialSection = 'fa
           <button
             key={tab.id}
             type="button"
-            onClick={() => setSection(tab.id)}
+            onClick={() => handleSelectSection(tab.id)}
             className={`px-4 py-2 text-xs uppercase tracking-[0.12em] border ${
               section === tab.id
                 ? 'bg-[#18181B] text-white border-[#18181B]'

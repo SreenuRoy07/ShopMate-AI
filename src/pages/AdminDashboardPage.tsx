@@ -24,6 +24,7 @@ import { db } from '../lib/firebase';
 import { SHERU_ASSETS } from '../data/demoCatalog';
 import { useShop } from '../context/ShopContext';
 import { CategoryGroup, Order, OrderStatus, Product } from '../types/shop';
+import { BackButton } from '../components/BackButton';
 
 type AdminTab = 'overview' | 'products' | 'orders' | 'customers' | 'content';
 
@@ -33,7 +34,7 @@ interface CustomerSummary {
   accountStatus: 'active' | 'suspended';
 }
 
-export const AdminDashboardPage: React.FC = () => {
+export const AdminDashboardPage: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
   const {
     user,
     isAdmin,
@@ -329,6 +330,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12 space-y-8">
+      {onBack && <BackButton onClick={onBack} className="mb-1" />}
       <div className="border-b border-[#E5DFD3] pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">

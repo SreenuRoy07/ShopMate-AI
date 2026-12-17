@@ -27,6 +27,58 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+function extractGeminiError(err: unknown): { status: number; message: string } {
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : 'Unable to reach Sheru Bhai right now.';
+
+  const lower = rawMessage.toLowerCase();
+  const isRateLimit =
+    rawMessage.includes('429') ||
+    rawMessage.includes('RESOURCE_EXHAUSTED') ||
+    lower.includes('rate limit') ||
+    lower.includes('quota');
+
+  if (isRateLimit) {
+    return {
+      status: 429,
+      message:
+        'Sheru Bhai is handling lots of styling requests right now. Please wait a few seconds and tap Retry.',
+    };
+  }
+
+  const isAuthError =
+    rawMessage.includes('API_KEY_INVALID') ||
+    rawMessage.includes('PERMISSION_DENIED') ||
+    rawMessage.includes('403') ||
+    lower.includes('api key');
+
+  if (isAuthError) {
+    return {
+      status: 503,
+      message:
+        'The AI stylist service is temporarily unavailable due to server credentials. Please check Settings > Secrets.',
+    };
+  }
+
+  if (lower.includes('timed out') || lower.includes('abort')) {
+    return {
+      status: 504,
+      message: 'Sheru Bhai took too long to respond. Please tap Retry.',
+    };
+  }
+
+  return {
+    status: 502,
+    message: 'Unable to reach Sheru Bhai right now. Please check your connection and tap Retry.',
+  };
+}
+
 const ADMIN_EMAILS = new Set(['sreenuroy6@gmail.com']);
 
 // ---------------------------------------------------------------------------
@@ -226,7 +278,7 @@ app.get('/api/config/public', (_req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Sheru Bhai AI Stylist (Gemini 4 Hydrogen via Interactions API)
+// Sheru Bhai AI Stylist (Streaming SSE + JSON via @google/genai Interactions API)
 // ---------------------------------------------------------------------------
 interface CatalogSnapshotItem {
   id: string;
@@ -243,128 +295,475 @@ interface CatalogSnapshotItem {
   rating: number;
 }
 
-app.post('/api/ai/stylist', rateLimit(30, 60_000), async (req, res) => {
+function sanitizeCatalogCandidates(raw: unknown): CatalogSnapshotItem[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: CatalogSnapshotItem[] = [];
+  for (const item of raw.slice(0, 14)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.id !== 'string' || typeof obj.name !== 'string') continue;
+    cleaned.push({
+      id: obj.id.slice(0, 80),
+      name: obj.name.slice(0, 120),
+      brand: typeof obj.brand === 'string' ? obj.brand.slice(0, 60) : 'Atelier',
+      category: typeof obj.category === 'string' ? obj.category.slice(0, 40) : 'Clothing',
+      subCategory: typeof obj.subCategory === 'string' ? obj.subCategory.slice(0, 50) : 'Menswear',
+      price: typeof obj.price === 'number' && Number.isFinite(obj.price) ? Math.max(0, obj.price) : 0,
+      originalPrice:
+        typeof obj.originalPrice === 'number' && Number.isFinite(obj.originalPrice)
+          ? Math.max(0, obj.originalPrice)
+          : 0,
+      discountPercent:
+        typeof obj.discountPercent === 'number' && Number.isFinite(obj.discountPercent)
+          ? Math.max(0, Math.min(99, obj.discountPercent))
+          : 0,
+      colors: Array.isArray(obj.colors)
+        ? obj.colors.filter((c): c is string => typeof c === 'string').slice(0, 6)
+        : [],
+      sizes: Array.isArray(obj.sizes)
+        ? obj.sizes.filter((s): s is string => typeof s === 'string').slice(0, 8)
+        : [],
+      stock: typeof obj.stock === 'number' && Number.isFinite(obj.stock) ? Math.max(0, obj.stock) : 0,
+      rating: typeof obj.rating === 'number' && Number.isFinite(obj.rating) ? obj.rating : 4.8,
+    });
+  }
+  return cleaned;
+}
+
+function buildStylistPrompts(params: {
+  cleanMessage: string;
+  language?: string;
+  intent?: string;
+  actionMode?: string;
+  budgetMax?: number;
+  outfitComboSummary?: string;
+  noExactMatch?: boolean;
+  activeProductSummary?: string;
+  cartSummary?: string;
+  safeHistory: Array<{ role: 'user' | 'assistant'; text: string }>;
+  candidates: CatalogSnapshotItem[];
+}) {
+  const {
+    cleanMessage,
+    language,
+    intent,
+    actionMode,
+    budgetMax,
+    outfitComboSummary,
+    noExactMatch,
+    activeProductSummary,
+    cartSummary,
+    safeHistory,
+    candidates,
+  } = params;
+
+  const catalogText =
+    candidates.length === 0
+      ? '(No catalogue items needed.)'
+      : candidates
+          .map(
+            (p) =>
+              `ID:${p.id} | ${p.name} (${p.brand}) | ${p.category}/${p.subCategory} | Sale ₹${p.price} (MRP ₹${p.originalPrice}, ${p.discountPercent}% OFF) | Colors:${p.colors.join(',')} | Sizes:${p.sizes.join(',')} | Stock:${p.stock} | Rating:${p.rating}`
+          )
+          .join('\n');
+
+  const langHint =
+    language && language !== 'Auto'
+      ? `Respond strictly in ${language}.`
+      : 'Match the customer language naturally (English, Hindi in Devanagari, or Hinglish).';
+
+  const notes: string[] = [];
+  if (typeof budgetMax === 'number') {
+    notes.push(`Customer budget cap: ₹${budgetMax}. Only claim items/combos are under budget if their actual sum is ≤ ₹${budgetMax}.`);
+  }
+  if (outfitComboSummary) {
+    notes.push(`Verified budget outfit math: ${outfitComboSummary}.`);
+  }
+  if (noExactMatch) {
+    notes.push('No exact catalogue item matched every requested filter; clearly tell the customer and suggest the closest real alternatives shown.');
+  }
+  if (activeProductSummary) {
+    notes.push(`Currently viewed product: ${activeProductSummary}.`);
+  }
+  if (cartSummary) {
+    notes.push(`Current shopping bag: ${cartSummary}.`);
+  }
+
+  const systemInstruction = `You are Sheru Bhai — ShopMate AI's charming, stylish, confident, slightly humorous white-lion menswear stylist.
+${langHint}
+
+RULES:
+1. Keep replies crisp (2–3 concise sentences, or short price/feature comparison lines when comparing). Never repeat prior replies.
+2. ONLY cite products, ₹ prices, discounts, sizes, colours, stock, and ratings from MATCHED CATALOGUE below. Never invent any item or price.
+3. For add-to-bag requests, name the exact item & price and ask the customer to tap Confirm below.
+4. For remove-from-bag requests, confirm the item to remove and point to Confirm Remove below.
+5. Intent: ${intent || 'search'} (${actionMode || 'default'}). ${notes.join(' ')}
+
+MATCHED CATALOGUE:
+${catalogText}`;
+
+  const conversationContext = safeHistory
+    .slice(-6)
+    .map((h) => `${h.role === 'user' ? 'Customer' : 'Sheru'}: ${String(h.text).slice(0, 280)}`)
+    .join('\n');
+
+  const promptInput = conversationContext
+    ? `Context:\n${conversationContext}\n\nCustomer: ${cleanMessage}`
+    : `Customer: ${cleanMessage}`;
+
+  return { systemInstruction, promptInput };
+}
+
+function parseTrailingMeta(tagRaw: string): { ids: string[]; followUp: string } {
+  const prodMatch = tagRaw.match(/\[\[PRODUCTS:\s*([^\]]*)\]\]/i);
+  const followMatch = tagRaw.match(/\[\[FOLLOWUP:\s*([^\]]*)\]\]/i);
+  const ids = prodMatch
+    ? prodMatch[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const followUp = followMatch ? followMatch[1].trim() : '';
+  return { ids, followUp };
+}
+
+app.post('/api/ai/stylist/stream', rateLimit(40, 60_000), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
     return res.status(503).json({
-      error: 'Gemini API key is not configured in Settings > Secrets.',
+      error: 'AI stylist credentials are missing on the server. Please configure GEMINI_API_KEY in Settings > Secrets.',
     });
   }
 
+  const body = (req.body || {}) as {
+    message?: unknown;
+    history?: unknown;
+    candidates?: unknown;
+    catalogSnapshot?: unknown;
+    fallbackSuggestedIds?: unknown;
+    language?: unknown;
+    intent?: unknown;
+    actionMode?: unknown;
+    budgetMax?: unknown;
+    outfitComboSummary?: unknown;
+    noExactMatch?: unknown;
+    activeProductSummary?: unknown;
+    cartSummary?: unknown;
+  };
+
+  if (typeof body.message !== 'string' || body.message.trim().length === 0) {
+    return res.status(400).json({ error: 'Please type a message for Sheru Bhai.' });
+  }
+
+  const cleanMessage = body.message.trim().slice(0, 800);
+  const candidates = sanitizeCatalogCandidates(body.candidates ?? body.catalogSnapshot);
+  const validIds = new Set(candidates.map((c) => c.id));
+  const fallbackIds = Array.isArray(body.fallbackSuggestedIds)
+    ? body.fallbackSuggestedIds
+        .filter((id): id is string => typeof id === 'string' && validIds.has(id))
+        .slice(0, 4)
+    : [];
+
+  const safeHistory = Array.isArray(body.history)
+    ? body.history
+        .slice(-6)
+        .filter(
+          (h): h is { role: 'user' | 'assistant'; text: string } =>
+            Boolean(h) &&
+            typeof h === 'object' &&
+            ((h as { role?: string }).role === 'user' ||
+              (h as { role?: string }).role === 'assistant') &&
+            typeof (h as { text?: unknown }).text === 'string'
+        )
+    : [];
+
+  const intent = typeof body.intent === 'string' ? body.intent : 'search';
+  const actionMode = typeof body.actionMode === 'string' ? body.actionMode : 'default';
+  const budgetMax =
+    typeof body.budgetMax === 'number' && Number.isFinite(body.budgetMax)
+      ? body.budgetMax
+      : undefined;
+
+  const { systemInstruction, promptInput } = buildStylistPrompts({
+    cleanMessage,
+    language: typeof body.language === 'string' ? body.language : 'Auto',
+    intent,
+    actionMode,
+    budgetMax,
+    outfitComboSummary:
+      typeof body.outfitComboSummary === 'string' ? body.outfitComboSummary.slice(0, 260) : undefined,
+    noExactMatch: Boolean(body.noExactMatch),
+    activeProductSummary:
+      typeof body.activeProductSummary === 'string'
+        ? body.activeProductSummary.slice(0, 180)
+        : undefined,
+    cartSummary:
+      typeof body.cartSummary === 'string' ? body.cartSummary.slice(0, 260) : undefined,
+    safeHistory,
+    candidates,
+  });
+
+  const streamInstruction = `${systemInstruction}
+
+FORMAT:
+Reply concisely in plain text (no markdown # headers or asterisks).
+End with these two lines:
+[[PRODUCTS:${intent === 'greeting' ? '' : 'id1,id2'}]]
+[[FOLLOWUP:Short helpful follow-up question?]]`;
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let clientClosed = false;
+  let timedOut = false;
+
+  const writeEvent = (payload: Record<string, unknown>) => {
+    if (clientClosed || res.writableEnded) return;
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+
+  // Detect true client abort via res.on('close') before writableFinished (never req.on('close'), which fires after body parse in Node 20+)
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      clientClosed = true;
+    }
+  });
+
+  writeEvent({ type: 'start' });
+
+  const TIMEOUT_MS = 18_000;
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    writeEvent({
+      type: 'error',
+      status: 504,
+      error: 'Sheru Bhai took too long to respond. Please tap Retry.',
+    });
+    if (!res.writableEnded) res.end();
+  }, TIMEOUT_MS);
+
   try {
-    const { message, history, catalogSnapshot, language } = req.body as {
+    const stream = await ai.interactions.create({
+      model: GEMINI_MODEL,
+      system_instruction: streamInstruction,
+      input: promptInput,
+      generation_config: { thinking_level: 'minimal' },
+      stream: true,
+      store: false,
+    });
+
+    let pendingBuffer = '';
+    let capturingTag = false;
+    let tagBuffer = '';
+
+    for await (const event of stream) {
+      if (clientClosed || timedOut) break;
+      if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
+        const chunk = event.delta.text;
+        if (capturingTag) {
+          tagBuffer += chunk;
+          continue;
+        }
+        pendingBuffer += chunk;
+        const tagStart = pendingBuffer.indexOf('[[');
+        if (tagStart !== -1) {
+          const cleanPart = pendingBuffer.slice(0, tagStart);
+          if (cleanPart) writeEvent({ type: 'delta', text: cleanPart });
+          tagBuffer = pendingBuffer.slice(tagStart);
+          pendingBuffer = '';
+          capturingTag = true;
+        } else if (pendingBuffer.endsWith('[')) {
+          const safeFlush = pendingBuffer.slice(0, -1);
+          if (safeFlush) writeEvent({ type: 'delta', text: safeFlush });
+          pendingBuffer = '[';
+        } else {
+          writeEvent({ type: 'delta', text: pendingBuffer });
+          pendingBuffer = '';
+        }
+      }
+    }
+
+    if (clientClosed || timedOut) return;
+
+    if (pendingBuffer && !capturingTag) {
+      writeEvent({ type: 'delta', text: pendingBuffer });
+    }
+
+    const parsedMeta = parseTrailingMeta(tagBuffer);
+    let finalIds = parsedMeta.ids.filter((id) => validIds.has(id)).slice(0, 4);
+    if (finalIds.length === 0 && intent !== 'greeting' && candidates.length > 0) {
+      finalIds = fallbackIds.length > 0 ? fallbackIds : candidates.slice(0, 3).map((c) => c.id);
+    }
+
+    writeEvent({
+      type: 'done',
+      recommendedProductIds: intent === 'greeting' ? [] : finalIds,
+      followUpQuestion: parsedMeta.followUp,
+      actionMode,
+    });
+  } catch (err) {
+    if (!clientClosed && !timedOut) {
+      const { status, message } = extractGeminiError(err);
+      console.error(`Sheru AI Stream error (${status}):`, err instanceof Error ? err.message : err);
+      writeEvent({
+        type: 'error',
+        status,
+        error: message,
+      });
+    }
+  } finally {
+    clearTimeout(timeoutHandle);
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+app.post('/api/ai/stylist', rateLimit(40, 60_000), async (req, res) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'AI stylist credentials are missing on the server. Please configure GEMINI_API_KEY in Settings > Secrets.',
+    });
+  }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), 18_000);
+
+  try {
+    const {
+      message,
+      history,
+      candidates: rawCandidates,
+      catalogSnapshot,
+      fallbackSuggestedIds,
+      language,
+      intent,
+      actionMode,
+      budgetMax,
+      outfitComboSummary,
+      noExactMatch,
+      activeProductSummary,
+      cartSummary,
+    } = (req.body || {}) as {
       message?: string;
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
-      catalogSnapshot?: CatalogSnapshotItem[];
+      candidates?: unknown;
+      catalogSnapshot?: unknown;
+      fallbackSuggestedIds?: string[];
       language?: string;
+      intent?: string;
+      actionMode?: string;
+      budgetMax?: number;
+      outfitComboSummary?: string;
+      noExactMatch?: boolean;
+      activeProductSummary?: string;
+      cartSummary?: string;
     };
 
     if (!message || typeof message !== 'string' || message.trim().length === 0) {
       return res.status(400).json({ error: 'Please provide a message for Sheru Bhai.' });
     }
-    const cleanMessage = message.trim().slice(0, 1000);
-    const catalog = Array.isArray(catalogSnapshot) ? catalogSnapshot.slice(0, 50) : [];
-    const safeHistory = Array.isArray(history) ? history.slice(-10) : [];
 
-    const catalogText = catalog
-      .map(
-        (p) =>
-          `ID:${p.id} | ${p.name} by ${p.brand} | ${p.category}/${p.subCategory} | ₹${p.price} (MRP ₹${p.originalPrice}, ${p.discountPercent}% off) | Colors:${p.colors.join(',')} | Sizes:${p.sizes.join(',')} | Stock:${p.stock} | Rating:${p.rating}`
-      )
-      .join('\n');
+    const cleanMessage = message.trim().slice(0, 800);
+    const candidates = sanitizeCatalogCandidates(rawCandidates ?? catalogSnapshot);
+    const validIds = new Set(candidates.map((c) => c.id));
+    const safeHistory = Array.isArray(history) ? history.slice(-6) : [];
 
-    const systemInstruction = `You are Sheru Bhai — the iconic anthropomorphic white lion fashion model and personal luxury menswear stylist of ShopMate AI.
-Personality:
-- Friendly, confident, witty, sharp fashion sense, warm Indian conversational warmth.
-- Supports English, Hindi, and Hinglish naturally (match the user's language or Hinglish when appropriate, e.g. "Arey bhai!").
-- Budget-conscious and practical: respect price limits strictly, suggest matching full outfits, explain fabric/fit advantages, and offer budget alternatives when relevant.
-
-CRITICAL GROUNDING RULES:
-- ONLY recommend products that exist in the PROVIDED CATALOGUE below.
-- NEVER invent product IDs, prices, discounts, ratings, or stock counts.
-- If no item fits under a tight budget, be honest and recommend the closest available options with exact prices from the catalogue.
-- Keep your reply concise, helpful, and structured (2-4 punchy sentences + optional outfit pairing notes).
-- Preferred response language hint: ${typeof language === 'string' ? language : 'Auto-detect (English/Hindi/Hinglish)'}.
-
-AVAILABLE SHOPMATE AI CATALOGUE:
-${catalogText}`;
-
-    const conversationContext = safeHistory
-      .map((h) => `${h.role === 'user' ? 'Customer' : 'Sheru Bhai'}: ${String(h.text).slice(0, 600)}`)
-      .join('\n');
-
-    const promptInput = conversationContext
-      ? `Conversation so far:\n${conversationContext}\n\nCustomer: ${cleanMessage}`
-      : `Customer: ${cleanMessage}`;
-
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      system_instruction: systemInstruction,
-      input: promptInput,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            reply: {
-              type: 'string',
-              description: 'Sheru Bhai conversational response in English, Hindi, or Hinglish.',
-            },
-            recommendedProductIds: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Exact product IDs from the provided catalogue (max 4).',
-            },
-            followUpQuestion: {
-              type: 'string',
-              description: 'One short helpful follow-up question for occasion, size, or budget.',
-            },
-            suggestedCartIds: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Product IDs ready for optional add-to-cart confirmation.',
-            },
-          },
-          required: ['reply', 'recommendedProductIds'],
-        },
-      },
+    const { systemInstruction, promptInput } = buildStylistPrompts({
+      cleanMessage,
+      language,
+      intent,
+      actionMode,
+      budgetMax,
+      outfitComboSummary,
+      noExactMatch,
+      activeProductSummary,
+      cartSummary,
+      safeHistory,
+      candidates,
     });
+
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        system_instruction: systemInstruction,
+        input: promptInput,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: {
+                type: 'string',
+                description: 'Sheru Bhai conversational response in English, Hindi, or Hinglish.',
+              },
+              recommendedProductIds: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Exact product IDs from MATCHED CATALOGUE (max 4). Empty for greeting.',
+              },
+              followUpQuestion: {
+                type: 'string',
+                description: 'One short helpful follow-up question.',
+              },
+            },
+            required: ['reply', 'recommendedProductIds'],
+          },
+        },
+      }),
+      new Promise<never>((_resolve, reject) => {
+        controller.signal.addEventListener('abort', () =>
+          reject(new Error('Sheru Bhai request timed out. Please retry.'))
+        );
+      }),
+    ]);
 
     const parsed = JSON.parse(interaction.output_text || '{}') as {
       reply?: string;
       recommendedProductIds?: string[];
       followUpQuestion?: string;
-      suggestedCartIds?: string[];
     };
 
-    const validIds = new Set(catalog.map((c) => c.id));
-    const recommendedProductIds = (parsed.recommendedProductIds || []).filter((id) =>
-      validIds.has(id)
-    );
-    const suggestedCartIds = (parsed.suggestedCartIds || []).filter((id) => validIds.has(id));
+    let recommendedProductIds = (parsed.recommendedProductIds || [])
+      .filter((id) => validIds.has(id))
+      .slice(0, 4);
+
+    if (
+      recommendedProductIds.length === 0 &&
+      intent !== 'greeting' &&
+      candidates.length > 0
+    ) {
+      recommendedProductIds = (
+        Array.isArray(fallbackSuggestedIds) && fallbackSuggestedIds.length > 0
+          ? fallbackSuggestedIds.filter((id) => validIds.has(id))
+          : candidates.slice(0, 3).map((c) => c.id)
+      ).slice(0, 4);
+    }
 
     return res.json({
       reply:
         parsed.reply ||
         'Arey bhai, tell me your occasion and budget and I will curate a crisp look from our atelier!',
-      recommendedProductIds: recommendedProductIds.slice(0, 4),
+      recommendedProductIds: intent === 'greeting' ? [] : recommendedProductIds,
       followUpQuestion: parsed.followUpQuestion || '',
-      suggestedCartIds: suggestedCartIds.slice(0, 4),
+      actionMode: actionMode || 'default',
     });
   } catch (err) {
-    console.error('Sheru AI Stylist error:', err);
-    return res.status(502).json({
-      error:
-        err instanceof Error
-          ? `Sheru Bhai could not reach Gemini right now: ${err.message}`
-          : 'Sheru Bhai AI Stylist encountered an error.',
-    });
+    const { status, message } = extractGeminiError(err);
+    console.error(`Sheru AI Stylist error (${status}):`, err instanceof Error ? err.message : err);
+    return res.status(status).json({ error: message });
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 });
 
 // ---------------------------------------------------------------------------
-// Visual Image Search (Gemini 4 Hydrogen Multimodal)
+// Visual Image Search (Gemini 3.5 Flash Lite Multimodal)
 // ---------------------------------------------------------------------------
 app.post('/api/ai/image-search', rateLimit(20, 60_000), async (req, res) => {
   if (!process.env.GEMINI_API_KEY) {
@@ -372,6 +771,9 @@ app.post('/api/ai/image-search', rateLimit(20, 60_000), async (req, res) => {
       error: 'Gemini API key is not configured in Settings > Secrets.',
     });
   }
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), 20_000);
 
   try {
     const { imageBase64, mimeType, catalogSnapshot } = req.body as {
@@ -388,45 +790,53 @@ app.post('/api/ai/image-search', rateLimit(20, 60_000), async (req, res) => {
       return res.status(400).json({ error: 'Uploaded image exceeds the 4MB limit.' });
     }
 
-    const catalog = Array.isArray(catalogSnapshot) ? catalogSnapshot.slice(0, 50) : [];
+    const catalog = Array.isArray(catalogSnapshot) ? catalogSnapshot.slice(0, 45) : [];
     const catalogSummary = catalog
       .map(
         (p) =>
-          `ID:${p.id} | ${p.name} (${p.brand}) | ${p.category}/${p.subCategory} | Colors:${p.colors.join(',')} | ₹${p.price}`
+          `ID:${p.id} | ${p.name} (${p.brand}) | ${p.category}/${p.subCategory} | Colors:${(p.colors || []).join(',')} | ₹${p.price}`
       )
       .join('\n');
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
-      input: [
-        {
-          type: 'image',
-          mime_type: mimeType,
-          data: imageBase64,
-        },
-        {
-          type: 'text',
-          text: `Analyze the men's fashion item(s) in this reference image and match the most visually similar items from this exact catalogue:\n${catalogSummary}`,
-        },
-      ],
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            clothingType: { type: 'string' },
-            detectedColors: { type: 'array', items: { type: 'string' } },
-            styleKeywords: { type: 'array', items: { type: 'string' } },
-            accessoriesDetected: { type: 'array', items: { type: 'string' } },
-            summary: { type: 'string' },
-            matchedProductIds: { type: 'array', items: { type: 'string' } },
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: GEMINI_MODEL,
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: imageBase64,
           },
-          required: ['clothingType', 'detectedColors', 'styleKeywords', 'summary', 'matchedProductIds'],
+          {
+            type: 'text',
+            text: `Analyze the men's fashion item(s) in this reference image and match the most visually similar items from this exact catalogue:\n${catalogSummary}`,
+          },
+        ],
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              clothingType: { type: 'string' },
+              detectedColors: { type: 'array', items: { type: 'string' } },
+              styleKeywords: { type: 'array', items: { type: 'string' } },
+              accessoriesDetected: { type: 'array', items: { type: 'string' } },
+              summary: { type: 'string' },
+              matchedProductIds: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['clothingType', 'detectedColors', 'styleKeywords', 'summary', 'matchedProductIds'],
+          },
         },
-      },
-    });
+      }),
+      new Promise<never>((_resolve, reject) => {
+        controller.signal.addEventListener('abort', () =>
+          reject(new Error('Visual search timed out. Please retry.'))
+        );
+      }),
+    ]);
 
     const parsed = JSON.parse(interaction.output_text || '{}') as {
       clothingType?: string;
@@ -444,13 +854,14 @@ app.post('/api/ai/image-search', rateLimit(20, 60_000), async (req, res) => {
       styleKeywords: parsed.styleKeywords || [],
       accessoriesDetected: parsed.accessoriesDetected || [],
       summary: parsed.summary || 'Matched based on silhouette, colour palette, and category.',
-      matchedProductIds: (parsed.matchedProductIds || []).filter((id) => validIds.has(id)).slice(0, 8),
+      matchedProductIds: (parsed.matchedProductIds || []).filter((id) => validIds.has(id)).slice(0, 6),
     });
   } catch (err) {
-    console.error('Image search error:', err);
-    return res.status(502).json({
-      error: err instanceof Error ? err.message : 'Visual search failed.',
-    });
+    const { status, message } = extractGeminiError(err);
+    console.error(`Image search error (${status}):`, err instanceof Error ? err.message : err);
+    return res.status(status).json({ error: message });
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 });
 
@@ -480,7 +891,7 @@ app.post('/api/ai/style-sheru', rateLimit(25, 60_000), async (req, res) => {
       .join('\n');
 
     const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+      model: GEMINI_MODEL,
       system_instruction:
         'You are Sheru Bhai, luxury menswear stylist at ShopMate AI. Evaluate the selected outfit combination honestly and concisely with refined editorial taste.',
       input: `Occasion: ${occasion || 'Smart Casual / Editorial'}\nSelected Outfit Items:\n${outfitSummary}`,
@@ -504,10 +915,9 @@ app.post('/api/ai/style-sheru', rateLimit(25, 60_000), async (req, res) => {
     const parsed = JSON.parse(interaction.output_text || '{}');
     return res.json(parsed);
   } catch (err) {
-    console.error('Style Sheru critique error:', err);
-    return res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to evaluate outfit right now.',
-    });
+    const { status, message } = extractGeminiError(err);
+    console.error(`Style Sheru critique error (${status}): ${message}`);
+    return res.status(status).json({ error: message });
   }
 });
 
@@ -547,7 +957,7 @@ app.post('/api/ai/parse-search', rateLimit(30, 60_000), async (req, res) => {
   try {
     const cleanQuery = query.trim().slice(0, 300);
     const interaction = await ai.interactions.create({
-      model: 'gemini-4-hydrogen',
+      model: GEMINI_MODEL,
       system_instruction:
         'Extract structured menswear e-commerce search filters from a customer query. Categories are strictly: Clothing, Footwear, Accessories, Bags, Grooming. Prices are in INR.',
       input: `Parse this search query: "${cleanQuery}"`,
@@ -572,9 +982,9 @@ app.post('/api/ai/parse-search', rateLimit(30, 60_000), async (req, res) => {
     const parsed = JSON.parse(interaction.output_text || '{}');
     return res.json(parsed);
   } catch (err) {
-    return res.status(502).json({
-      error: err instanceof Error ? err.message : 'Unable to parse search query.',
-    });
+    const { status, message } = extractGeminiError(err);
+    console.error(`Parse search error (${status}): ${message}`);
+    return res.status(status).json({ error: message });
   }
 });
 

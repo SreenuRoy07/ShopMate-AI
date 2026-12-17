@@ -3,13 +3,16 @@ import { Heart, ShoppingBag, Trash2 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Product } from '../types/shop';
 import { SheruProductVisual } from '../components/SheruProductVisual';
+import { BackButton } from '../components/BackButton';
 
 interface WishlistPageProps {
+  onBack: () => void;
   onSelectProduct: (p: Product) => void;
   onExplore: () => void;
 }
 
 export const WishlistPage: React.FC<WishlistPageProps> = ({
+  onBack,
   onSelectProduct,
   onExplore,
 }) => {
@@ -22,6 +25,7 @@ export const WishlistPage: React.FC<WishlistPageProps> = ({
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12">
+      <BackButton onClick={onBack} className="mb-6" />
       <div className="border-b border-[#E5DFD3] pb-6 mb-10">
         <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
           Curated Wardrobe

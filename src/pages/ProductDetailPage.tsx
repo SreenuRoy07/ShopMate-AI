@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Heart, ShoppingBag, Sparkles, Star } from 'lucide-react';
+import { CheckCircle2, Heart, ShoppingBag, Sparkles, Star } from 'lucide-react';
 import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useShop } from '../context/ShopContext';
 import { Product, Review } from '../types/shop';
 import { SheruProductVisual } from '../components/SheruProductVisual';
 import { ProductCard } from '../components/ProductCard';
+import { BackButton } from '../components/BackButton';
 
 interface ProductDetailPageProps {
   product: Product;
@@ -176,14 +177,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-8 sm:py-12">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.15em] text-[#6B655D] hover:text-[#18181B] mb-6"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        <span>Back to Collection</span>
-      </button>
+      <BackButton onClick={onBack} className="mb-6" />
 
       {/* Contiguous Purchase Module */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">

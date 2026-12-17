@@ -2,12 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, LogOut, MapPin, Package, Shield, Trash2, User as UserIcon } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { AppRoute } from '../components/Header';
+import { BackButton } from '../components/BackButton';
 
 interface AccountPageProps {
   onNavigate: (route: AppRoute) => void;
+  onBack: () => void;
+  authSubMode?: 'login' | 'register' | 'reset';
+  onAuthSubModeChange?: (mode: 'login' | 'register' | 'reset') => void;
 }
 
-export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
+export const AccountPage: React.FC<AccountPageProps> = ({
+  onNavigate,
+  onBack,
+  authSubMode = 'login',
+  onAuthSubModeChange,
+}) => {
   const {
     user,
     authReady,
@@ -29,7 +38,12 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
     showToast,
   } = useShop();
 
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'reset'>('login');
+  const [localAuthMode, setLocalAuthMode] = useState<'login' | 'register' | 'reset'>(authSubMode);
+  const authMode = onAuthSubModeChange ? authSubMode : localAuthMode;
+  const setAuthMode = (mode: 'login' | 'register' | 'reset') => {
+    setLocalAuthMode(mode);
+    onAuthSubModeChange?.(mode);
+  };
   const [nameInput, setNameInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -39,6 +53,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
   const [editName, setEditName] = useState(user?.displayName || '');
   const [editPhone, setEditPhone] = useState(profilePhone || '');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    setLocalAuthMode(authSubMode);
+  }, [authSubMode]);
 
   useEffect(() => {
     setEditName(user?.displayName || '');
@@ -60,8 +78,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
 
   if (!authReady) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center text-sm text-[#6B655D]">
-        Loading account state...
+      <div className="max-w-3xl mx-auto px-4 py-12">
+        <BackButton onClick={onBack} className="mb-6" />
+        <div className="py-10 text-center text-sm text-[#6B655D]">
+          Loading account state...
+        </div>
       </div>
     );
   }
@@ -149,7 +170,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
 
   if (!user) {
     return (
-      <div className="max-w-lg mx-auto px-4 py-14 sm:py-20">
+      <div className="max-w-lg mx-auto px-4 py-12 sm:py-16">
+        <BackButton
+          onClick={() => {
+            if (authMode !== 'login') {
+              setAuthMode('login');
+            } else {
+              onBack();
+            }
+          }}
+          className="mb-6"
+        />
         <div className="bg-[#F1EDE4] border border-[#DED7CA] p-7 sm:p-10 space-y-6">
           <div>
             <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C]">
@@ -281,8 +312,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12 space-y-10">
-      {/* Header */}
-      <div className="border-b border-[#E5DFD3] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div>
+        <BackButton onClick={onBack} className="mb-5" />
+        {/* Header */}
+        <div className="border-b border-[#E5DFD3] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
             Customer Profile
@@ -314,6 +347,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({ onNavigate }) => {
             <LogOut className="w-4 h-4" />
             <span>Sign Out</span>
           </button>
+        </div>
         </div>
       </div>
 

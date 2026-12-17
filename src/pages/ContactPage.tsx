@@ -3,8 +3,9 @@ import { Mail, MapPin, Phone, Send } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useShop } from '../context/ShopContext';
+import { BackButton } from '../components/BackButton';
 
-export const ContactPage: React.FC = () => {
+export const ContactPage: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const { user, publicConfig, showToast } = useShop();
   const [name, setName] = useState(user?.displayName || '');
   const [email, setEmail] = useState(user?.email || '');
@@ -43,7 +44,8 @@ export const ContactPage: React.FC = () => {
   };
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-14">
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12 sm:py-14">
+      <BackButton onClick={onBack} className="mb-5" />
       <div className="border-b border-[#E5DFD3] pb-6 mb-10">
         <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
           Atelier Concierge

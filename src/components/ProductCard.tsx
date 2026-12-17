@@ -114,22 +114,29 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             )}
           </div>
 
-          <div className="flex items-baseline justify-between gap-2 border-t border-[#ECE6DA] pt-2.5">
-            <div className="flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="text-[15px] font-semibold text-[#18181B]">
-                ₹{product.price.toLocaleString('en-IN')}
-              </span>
-              {product.originalPrice > product.price && (
-                <span className="text-xs text-[#8E877D] line-through">
-                  ₹{product.originalPrice.toLocaleString('en-IN')}
+          <div className="border-t border-[#ECE6DA] pt-2.5 space-y-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono tabular-nums">
+              <div className="flex items-baseline gap-2">
+                <span className="text-[15px] font-semibold text-[#18181B]">
+                  ₹{product.price.toLocaleString('en-IN')}
                 </span>
-              )}
-              {product.discountPercent > 0 && (
-                <span className="text-[11px] font-medium text-[#7D612C]">
-                  {product.discountPercent}% off
+                {product.originalPrice > product.price && (
+                  <span className="text-xs text-[#8E877D] line-through">
+                    ₹{product.originalPrice.toLocaleString('en-IN')}
+                  </span>
+                )}
+              </div>
+              {product.originalPrice > product.price && product.discountPercent > 0 && (
+                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#7D612C]">
+                  {product.discountPercent}% OFF
                 </span>
               )}
             </div>
+            {product.originalPrice > product.price && (
+              <p className="text-[11px] font-mono tabular-nums text-[#4D5B47]">
+                You save ₹{(product.originalPrice - product.price).toLocaleString('en-IN')}
+              </p>
+            )}
           </div>
 
           <button

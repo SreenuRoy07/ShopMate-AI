@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileText, Package, Printer, Truck, XCircle } from 'lucide-react';
 import { collection, doc, getDocs, limit, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useShop } from '../context/ShopContext';
 import { Order, OrderItem } from '../types/shop';
+import { BackButton } from '../components/BackButton';
 
 const ORDER_STEPS = [
   'Placed',
@@ -14,14 +15,26 @@ const ORDER_STEPS = [
   'Delivered',
 ] as const;
 
-export const OrdersPage: React.FC<{ onExplore: () => void }> = ({ onExplore }) => {
+interface OrdersPageProps {
+  onExplore: () => void;
+  onBack: () => void;
+  selectedOrderId?: string | null;
+  onSelectOrderId?: (orderId: string | null) => void;
+}
+
+export const OrdersPage: React.FC<OrdersPageProps> = ({
+  onExplore,
+  onBack,
+  selectedOrderId = null,
+  onSelectOrderId,
+}) => {
   const { user, orders, refreshOrders, showToast } = useShop();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderItems, setOrderItems] = useState<OrderItem[]>([]);
   const [trackingInfo, setTrackingInfo] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  const openOrderDetails = async (order: Order) => {
+  const loadOrderMetadata = async (order: Order) => {
     setSelectedOrder(order);
     setTrackingInfo(null);
     try {
@@ -43,6 +56,31 @@ export const OrdersPage: React.FC<{ onExplore: () => void }> = ({ onExplore }) =
         setTrackingInfo(null);
       }
     }
+  };
+
+  useEffect(() => {
+    if (!selectedOrderId) {
+      setSelectedOrder(null);
+      setOrderItems([]);
+      setTrackingInfo(null);
+      return;
+    }
+    const found = orders.find((o) => o.id === selectedOrderId);
+    if (found && selectedOrder?.id !== found.id) {
+      void loadOrderMetadata(found);
+    }
+  }, [selectedOrderId, orders]);
+
+  const openOrderDetails = async (order: Order) => {
+    onSelectOrderId?.(order.id);
+    await loadOrderMetadata(order);
+  };
+
+  const closeOrderDetails = () => {
+    setSelectedOrder(null);
+    setOrderItems([]);
+    setTrackingInfo(null);
+    onSelectOrderId?.(null);
   };
 
   const handleCancelOrder = async (order: Order) => {
@@ -75,18 +113,22 @@ export const OrdersPage: React.FC<{ onExplore: () => void }> = ({ onExplore }) =
 
   if (!user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-20 text-center">
-        <Package className="w-10 h-10 text-[#A68446] mx-auto mb-3" strokeWidth={1.3} />
-        <h1 className="font-serif text-3xl text-[#18181B]">Sign in to view your orders</h1>
-        <p className="text-sm text-[#6B655D] mt-2">
-          Track shipments, download invoices, and manage cancellations from your customer account.
-        </p>
+      <div className="max-w-xl mx-auto px-4 py-12 sm:py-16">
+        <BackButton onClick={onBack} className="mb-6" />
+        <div className="py-6 text-center">
+          <Package className="w-10 h-10 text-[#A68446] mx-auto mb-3" strokeWidth={1.3} />
+          <h1 className="font-serif text-3xl text-[#18181B]">Sign in to view your orders</h1>
+          <p className="text-sm text-[#6B655D] mt-2">
+            Track shipments, download invoices, and manage cancellations from your customer account.
+          </p>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12">
+      <BackButton onClick={onBack} className="mb-5" />
       <div className="border-b border-[#E5DFD3] pb-6 mb-8">
         <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
           Order Ledger
@@ -112,7 +154,7 @@ export const OrdersPage: React.FC<{ onExplore: () => void }> = ({ onExplore }) =
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-5 space-y-3">
+          <div className={`lg:col-span-5 space-y-3 ${selectedOrder ? 'hidden lg:block' : 'block'}`}>
             {orders.map((ord) => (
               <button
                 key={ord.id}
@@ -149,6 +191,7 @@ export const OrdersPage: React.FC<{ onExplore: () => void }> = ({ onExplore }) =
               </div>
             ) : (
               <div className="bg-[#F1EDE4] border border-[#DED7CA] p-6 sm:p-8 space-y-6">
+                <BackButton onClick={closeOrderDetails} className="mb-1" />
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#DED7CA] pb-4">
                   <div>
                     <p className="font-mono text-xs text-[#6B655D]">{selectedOrder.id}</p>

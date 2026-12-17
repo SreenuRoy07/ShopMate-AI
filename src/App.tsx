@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, X } from 'lucide-react';
 import { ShopProvider, useShop } from './context/ShopContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppRoute, Header } from './components/Header';
+import { BackButton } from './components/BackButton';
 import { SearchOverlay } from './components/SearchOverlay';
 import { QuickViewModal } from './components/QuickViewModal';
 import { CartDrawer } from './components/CartDrawer';
@@ -20,22 +21,85 @@ import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { ContactPage } from './pages/ContactPage';
 import { PoliciesPage, PolicySection } from './pages/PoliciesPage';
 import { Product } from './types/shop';
+import {
+  buildUrlFromNavSnapshot,
+  CatalogFilterState,
+  CheckoutDraftState,
+  createNavId,
+  DEFAULT_CATALOG_FILTERS,
+  DEFAULT_CHECKOUT_DRAFT,
+  getFallbackBackSnapshot,
+  isNavSnapshot,
+  NavSnapshot,
+  parseUrlToNavSnapshot,
+} from './lib/navigation';
+
+function getInitialNavSnapshot(): NavSnapshot {
+  if (typeof window === 'undefined') {
+    return {
+      navId: 'nav_init',
+      route: 'home',
+      catalog: DEFAULT_CATALOG_FILTERS,
+      policySection: 'faq',
+      checkoutStep: 1,
+      orderId: null,
+      accountSubMode: 'login',
+      scrollY: 0,
+    };
+  }
+  if (isNavSnapshot(window.history.state)) {
+    return {
+      ...DEFAULT_CATALOG_FILTERS_MERGED(window.history.state),
+    };
+  }
+  return parseUrlToNavSnapshot(window.location.search);
+}
+
+function DEFAULT_CATALOG_FILTERS_MERGED(snap: NavSnapshot): NavSnapshot {
+  return {
+    ...snap,
+    catalog: { ...DEFAULT_CATALOG_FILTERS, ...(snap.catalog || {}) },
+    policySection: snap.policySection || 'faq',
+    checkoutStep: snap.checkoutStep || 1,
+    orderId: snap.orderId ?? null,
+    accountSubMode: snap.accountSubMode || 'login',
+    scrollY: typeof snap.scrollY === 'number' ? snap.scrollY : 0,
+  };
+}
 
 const StorefrontShell: React.FC = () => {
-  const { products, toasts, dismissToast } = useShop();
+  const { user, products, toasts, dismissToast } = useShop();
 
-  const [route, setRoute] = useState<AppRoute>('home');
-  const [categoryFilter, setCategoryFilter] = useState<string>('All');
-  const [subCategoryFilter, setSubCategoryFilter] = useState<string>('All');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const initialNav = useMemo(() => getInitialNavSnapshot(), []);
+  const [nav, setNav] = useState<NavSnapshot>(initialNav);
+  const navRef = useRef<NavSnapshot>(initialNav);
+  navRef.current = nav;
+
+  const historyStackRef = useRef<NavSnapshot[]>([initialNav]);
+  const historyIndexRef = useRef<number>(0);
+
+  const [searchTriggerToken, setSearchTriggerToken] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [tryOnProduct, setTryOnProduct] = useState<Product | null>(null);
-  const [policySection, setPolicySection] = useState<PolicySection>('faq');
+  const [tryOnOutfit, setTryOnOutfit] = useState<Product[] | null>(null);
+  const [checkoutDraft, setCheckoutDraft] = useState<CheckoutDraftState>(DEFAULT_CHECKOUT_DRAFT);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [stylistOpen, setStylistOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
+
+  const resolvedProduct = useMemo(() => {
+    if (nav.route !== 'product') return null;
+    if (nav.productId) {
+      const fromCatalog = products.find((p) => p.id === nav.productId);
+      if (fromCatalog) return fromCatalog;
+    }
+    return selectedProduct;
+  }, [nav.route, nav.productId, products, selectedProduct]);
+
+  const productsRef = useRef(products);
+  productsRef.current = products;
 
   useEffect(() => {
     const onScroll = () => setShowBackToTop(window.scrollY > 520);
@@ -43,55 +107,294 @@ const StorefrontShell: React.FC = () => {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const navigateTo = (
-    nextRoute: AppRoute,
-    params?: {
-      category?: string;
-      subCategory?: string;
-      productId?: string;
-      searchQuery?: string;
-      policy?: PolicySection;
-    }
-  ) => {
-    setRoute(nextRoute);
-    if (params?.category !== undefined) {
-      setCategoryFilter(params.category);
-      setSubCategoryFilter(params.subCategory || 'All');
-    } else if (nextRoute === 'shop' && !params?.searchQuery) {
-      setCategoryFilter('All');
-      setSubCategoryFilter('All');
-    }
-    if (params?.searchQuery !== undefined) {
-      setSearchQuery(params.searchQuery);
-    } else if (nextRoute !== 'shop') {
-      setSearchQuery('');
-    }
-    if (params?.policy) {
-      setPolicySection(params.policy);
-    }
-    if (params?.productId) {
-      const found = products.find((p) => p.id === params.productId);
-      if (found) setSelectedProduct(found);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  // Stamp initial history entry once and subscribe to browser Back / Forward (popstate)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.history.replaceState(initialNav, '', buildUrlFromNavSnapshot(initialNav));
 
-  const openProductPage = (product: Product) => {
-    setSelectedProduct(product);
-    setRoute('product');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    const onPopState = (event: PopStateEvent) => {
+      const rawTarget = isNavSnapshot(event.state)
+        ? DEFAULT_CATALOG_FILTERS_MERGED(event.state)
+        : parseUrlToNavSnapshot(window.location.search);
+
+      const existingIdx = historyStackRef.current.findIndex(
+        (entry) => entry.navId === rawTarget.navId
+      );
+      if (existingIdx >= 0) {
+        historyIndexRef.current = existingIdx;
+      } else {
+        historyStackRef.current = [rawTarget];
+        historyIndexRef.current = 0;
+      }
+
+      if (rawTarget.productId) {
+        const found = productsRef.current.find((p) => p.id === rawTarget.productId);
+        if (found) setSelectedProduct(found);
+      }
+
+      setNav(rawTarget);
+
+      const targetScroll = rawTarget.scrollY || 0;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: targetScroll, behavior: 'auto' });
+        });
+      });
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [initialNav]);
+
+  const commitNav = useCallback(
+    (
+      nextPartial: Omit<NavSnapshot, 'navId' | 'scrollY'>,
+      mode: 'push' | 'replace' = 'push',
+      scrollBehavior: 'top' | 'preserve' = 'top'
+    ) => {
+      const current = navRef.current;
+
+      if (mode === 'push' && typeof window !== 'undefined') {
+        const currentScroll = window.scrollY;
+        const stampedCurrent: NavSnapshot = { ...current, scrollY: currentScroll };
+        historyStackRef.current[historyIndexRef.current] = stampedCurrent;
+        window.history.replaceState(stampedCurrent, '', window.location.href);
+      }
+
+      const nextSnap: NavSnapshot = {
+        ...nextPartial,
+        navId: mode === 'push' ? createNavId() : current.navId,
+        scrollY: scrollBehavior === 'top' ? 0 : current.scrollY,
+      };
+
+      if (mode === 'push') {
+        const nextStack = [
+          ...historyStackRef.current.slice(0, historyIndexRef.current + 1),
+          nextSnap,
+        ];
+        historyStackRef.current = nextStack;
+        historyIndexRef.current = nextStack.length - 1;
+        if (typeof window !== 'undefined') {
+          window.history.pushState(nextSnap, '', buildUrlFromNavSnapshot(nextSnap));
+        }
+      } else {
+        historyStackRef.current[historyIndexRef.current] = nextSnap;
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(nextSnap, '', buildUrlFromNavSnapshot(nextSnap));
+        }
+      }
+
+      setNav(nextSnap);
+      if (scrollBehavior === 'top' && typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    []
+  );
+
+  const goBack = useCallback(() => {
+    if (typeof window !== 'undefined' && historyIndexRef.current > 0) {
+      window.history.back();
+      return;
+    }
+
+    const fallback = getFallbackBackSnapshot(navRef.current, {
+      productCategory: resolvedProduct?.category,
+      hasUser: Boolean(user),
+    });
+    commitNav(fallback, 'replace', 'top');
+  }, [commitNav, resolvedProduct?.category, user]);
+
+  const navigateTo = useCallback(
+    (
+      nextRoute: AppRoute,
+      params?: {
+        category?: string;
+        subCategory?: string;
+        productId?: string;
+        searchQuery?: string;
+        policy?: PolicySection;
+      }
+    ) => {
+      let nextCatalog: CatalogFilterState = { ...navRef.current.catalog };
+
+      if (nextRoute === 'shop') {
+        if (params?.searchQuery !== undefined) {
+          nextCatalog = {
+            ...DEFAULT_CATALOG_FILTERS,
+            searchTerm: params.searchQuery,
+          };
+          setSearchTriggerToken((t) => t + 1);
+        } else if (params?.category !== undefined) {
+          nextCatalog = {
+            ...DEFAULT_CATALOG_FILTERS,
+            category: params.category,
+            subCategory: params.subCategory || 'All',
+          };
+        } else {
+          nextCatalog = { ...DEFAULT_CATALOG_FILTERS };
+        }
+      }
+
+      let nextProductId = navRef.current.productId;
+      if (params?.productId) {
+        const found = products.find((p) => p.id === params.productId);
+        if (found) setSelectedProduct(found);
+        nextProductId = params.productId;
+      } else if (nextRoute !== 'product') {
+        nextProductId = undefined;
+      }
+
+      const nextSnap: Omit<NavSnapshot, 'navId' | 'scrollY'> = {
+        route: nextRoute,
+        catalog: nextCatalog,
+        productId: nextProductId,
+        policySection: params?.policy || (nextRoute === 'policies' ? navRef.current.policySection : 'faq'),
+        checkoutStep: 1,
+        orderId: null,
+        accountSubMode: 'login',
+      };
+
+      commitNav(nextSnap, 'push', 'top');
+    },
+    [commitNav, products]
+  );
+
+  const openProductPage = useCallback(
+    (product: Product) => {
+      setSelectedProduct(product);
+      commitNav(
+        {
+          route: 'product',
+          catalog: navRef.current.catalog,
+          productId: product.id,
+          policySection: navRef.current.policySection,
+          checkoutStep: 1,
+          orderId: null,
+          accountSubMode: 'login',
+        },
+        'push',
+        'top'
+      );
+    },
+    [commitNav]
+  );
+
+  const handleCatalogFilterChange = useCallback(
+    (nextCatalog: CatalogFilterState, historyMode: 'push' | 'replace' = 'replace') => {
+      commitNav(
+        {
+          ...navRef.current,
+          route: 'shop',
+          catalog: nextCatalog,
+        },
+        historyMode,
+        historyMode === 'push' ? 'top' : 'preserve'
+      );
+    },
+    [commitNav]
+  );
+
+  const handleCheckoutStepChange = useCallback(
+    (nextStep: 1 | 2 | 3) => {
+      if (nextStep === navRef.current.checkoutStep) return;
+      commitNav(
+        {
+          ...navRef.current,
+          route: 'checkout',
+          checkoutStep: nextStep,
+        },
+        'push',
+        'top'
+      );
+    },
+    [commitNav]
+  );
+
+  const handleCheckoutBack = useCallback(() => {
+    const current = navRef.current;
+    if (current.checkoutStep > 1) {
+      const prevEntry =
+        historyIndexRef.current > 0
+          ? historyStackRef.current[historyIndexRef.current - 1]
+          : null;
+      if (
+        prevEntry &&
+        prevEntry.route === 'checkout' &&
+        prevEntry.checkoutStep === current.checkoutStep - 1
+      ) {
+        window.history.back();
+        return;
+      }
+      commitNav(
+        {
+          ...current,
+          route: 'checkout',
+          checkoutStep: current.checkoutStep === 3 ? 2 : 1,
+        },
+        'replace',
+        'top'
+      );
+      return;
+    }
+    goBack();
+  }, [commitNav, goBack]);
+
+  const handleSelectOrderId = useCallback(
+    (orderId: string | null) => {
+      const current = navRef.current;
+      if (orderId === current.orderId) return;
+      if (orderId === null) {
+        const prevEntry =
+          historyIndexRef.current > 0
+            ? historyStackRef.current[historyIndexRef.current - 1]
+            : null;
+        if (prevEntry && prevEntry.route === 'orders' && !prevEntry.orderId) {
+          window.history.back();
+          return;
+        }
+        commitNav({ ...current, route: 'orders', orderId: null }, 'replace', 'preserve');
+        return;
+      }
+      commitNav({ ...current, route: 'orders', orderId }, 'push', 'top');
+    },
+    [commitNav]
+  );
+
+  const handlePolicySectionChange = useCallback(
+    (section: PolicySection) => {
+      if (section === navRef.current.policySection) return;
+      commitNav(
+        { ...navRef.current, route: 'policies', policySection: section },
+        'push',
+        'top'
+      );
+    },
+    [commitNav]
+  );
+
+  const handleAccountSubModeChange = useCallback(
+    (mode: 'login' | 'register' | 'reset') => {
+      if (mode === navRef.current.accountSubMode) return;
+      commitNav(
+        { ...navRef.current, route: 'account', accountSubMode: mode },
+        mode === 'login' ? 'replace' : 'push',
+        'top'
+      );
+    },
+    [commitNav]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F6F2] text-[#18181B]">
       <Header
-        currentRoute={route}
+        currentRoute={nav.route}
         onNavigate={(r, params) => navigateTo(r, params)}
         onOpenSearch={() => setSearchOpen(true)}
       />
 
       <main className="flex-1">
-        {route === 'home' && (
+        {nav.route === 'home' && (
           <HomePage
             onNavigate={(r, params) => navigateTo(r, params)}
             onSelectProduct={openProductPage}
@@ -100,49 +403,106 @@ const StorefrontShell: React.FC = () => {
           />
         )}
 
-        {route === 'shop' && (
+        {nav.route === 'shop' && (
           <CatalogPage
-            initialCategory={categoryFilter}
-            initialSubCategory={subCategoryFilter}
-            initialSearchQuery={searchQuery}
+            filterState={nav.catalog}
+            searchTriggerToken={searchTriggerToken}
+            onFilterChange={handleCatalogFilterChange}
+            onBack={goBack}
             onSelectProduct={openProductPage}
             onQuickView={(p) => setQuickViewProduct(p)}
           />
         )}
 
-        {route === 'product' && selectedProduct && (
+        {nav.route === 'product' && resolvedProduct && (
           <ProductDetailPage
-            product={selectedProduct}
-            onBack={() => navigateTo('shop', { category: selectedProduct.category })}
+            product={resolvedProduct}
+            onBack={goBack}
             onSelectProduct={openProductPage}
             onQuickView={(p) => setQuickViewProduct(p)}
             onTryOnSheru={(p) => {
+              setTryOnOutfit(null);
               setTryOnProduct(p);
               navigateTo('style-sheru');
             }}
           />
         )}
 
-        {route === 'style-sheru' && <StyleSheruPage preselectedProduct={tryOnProduct} />}
+        {nav.route === 'product' && !resolvedProduct && (
+          <div className="max-w-xl mx-auto px-4 py-14">
+            <BackButton onClick={goBack} className="mb-6" />
+            <div className="bg-[#F1EDE4] border border-[#DED7CA] p-8 text-center">
+              <h1 className="font-serif text-2xl text-[#18181B]">Piece Not Found</h1>
+              <p className="text-sm text-[#6B655D] mt-2 mb-6">
+                That garment may have moved or is no longer available in the active catalogue.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateTo('shop')}
+                className="px-6 py-3 bg-[#18181B] text-white text-xs uppercase tracking-[0.15em]"
+              >
+                Browse Menswear
+              </button>
+            </div>
+          </div>
+        )}
 
-        {route === 'wishlist' && (
+        {nav.route === 'style-sheru' && (
+          <StyleSheruPage
+            preselectedProduct={tryOnProduct}
+            preselectedOutfit={tryOnOutfit}
+            onBack={goBack}
+          />
+        )}
+
+        {nav.route === 'wishlist' && (
           <WishlistPage
+            onBack={goBack}
             onSelectProduct={openProductPage}
             onExplore={() => navigateTo('shop')}
           />
         )}
 
-        {route === 'account' && <AccountPage onNavigate={(r) => navigateTo(r)} />}
+        {nav.route === 'account' && (
+          <AccountPage
+            onNavigate={(r) => navigateTo(r)}
+            onBack={goBack}
+            authSubMode={nav.accountSubMode}
+            onAuthSubModeChange={handleAccountSubModeChange}
+          />
+        )}
 
-        {route === 'checkout' && <CheckoutPage onNavigate={(r) => navigateTo(r)} />}
+        {nav.route === 'checkout' && (
+          <CheckoutPage
+            onNavigate={(r) => navigateTo(r)}
+            onBack={handleCheckoutBack}
+            step={nav.checkoutStep}
+            onStepChange={handleCheckoutStepChange}
+            draft={checkoutDraft}
+            onDraftChange={setCheckoutDraft}
+          />
+        )}
 
-        {route === 'orders' && <OrdersPage onExplore={() => navigateTo('shop')} />}
+        {nav.route === 'orders' && (
+          <OrdersPage
+            onExplore={() => navigateTo('shop')}
+            onBack={goBack}
+            selectedOrderId={nav.orderId}
+            onSelectOrderId={handleSelectOrderId}
+          />
+        )}
 
-        {route === 'admin' && <AdminDashboardPage />}
+        {nav.route === 'admin' && <AdminDashboardPage onBack={goBack} />}
 
-        {route === 'contact' && <ContactPage />}
+        {nav.route === 'contact' && <ContactPage onBack={goBack} />}
 
-        {route === 'policies' && <PoliciesPage initialSection={policySection} />}
+        {nav.route === 'policies' && (
+          <PoliciesPage
+            initialSection={nav.policySection}
+            onSectionChange={handlePolicySectionChange}
+            onBack={goBack}
+          />
+        )}
       </main>
 
       <Footer onNavigate={(r, params) => navigateTo(r, params)} />
@@ -170,6 +530,18 @@ const StorefrontShell: React.FC = () => {
         open={stylistOpen}
         onSetOpen={setStylistOpen}
         onSelectProduct={openProductPage}
+        activeProduct={nav.route === 'product' ? resolvedProduct : null}
+        onTryOnSheru={(p) => {
+          setTryOnOutfit(null);
+          setTryOnProduct(p);
+          navigateTo('style-sheru');
+        }}
+        onBuildOutfit={(items) => {
+          setTryOnProduct(null);
+          setTryOnOutfit(items);
+          navigateTo('style-sheru');
+        }}
+        onBrowseCatalog={(cat) => navigateTo('shop', { category: cat || 'All' })}
       />
 
       {/* Back to Top Button */}

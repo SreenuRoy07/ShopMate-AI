@@ -2,6 +2,7 @@ import React from 'react';
 import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { SheruProductVisual } from './SheruProductVisual';
+import { BackButton } from './BackButton';
 
 interface CartDrawerProps {
   onCheckout: () => void;
@@ -41,7 +42,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onCheckout, onExplore })
 
       <div className="w-full max-w-md bg-[#F8F6F2] h-full border-l border-[#DED7CA] flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="px-6 py-5 border-b border-[#E5DFD3] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[#E5DFD3]">
+          <div className="flex items-center justify-between mb-3">
+            <BackButton onClick={() => setCartDrawerOpen(false)} className="px-3 py-1.5" />
+            <button
+              type="button"
+              onClick={() => setCartDrawerOpen(false)}
+              aria-label="Close shopping bag"
+              className="p-2 text-[#6B655D] hover:text-[#18181B]"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
           <div>
             <p className="text-[10px] uppercase tracking-[0.2em] text-[#7D612C]">
               ShopMate AI
@@ -50,14 +62,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({ onCheckout, onExplore })
               Shopping Bag ({cartCount})
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setCartDrawerOpen(false)}
-            aria-label="Close shopping bag"
-            className="p-2 text-[#6B655D] hover:text-[#18181B]"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Cart Items */}

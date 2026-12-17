@@ -1,81 +1,88 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Filter, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { CATEGORY_SUBCATEGORIES } from '../data/demoCatalog';
 import { useShop } from '../context/ShopContext';
 import { Product } from '../types/shop';
 import { ProductCard } from '../components/ProductCard';
+import { BackButton } from '../components/BackButton';
+import { CatalogFilterState, CatalogSortOption, DEFAULT_CATALOG_FILTERS } from '../lib/navigation';
 
 interface CatalogPageProps {
-  initialCategory?: string;
-  initialSubCategory?: string;
-  initialSearchQuery?: string;
+  filterState: CatalogFilterState;
+  searchTriggerToken: number;
+  onFilterChange: (next: CatalogFilterState, historyMode?: 'push' | 'replace') => void;
+  onBack: () => void;
   onSelectProduct: (product: Product) => void;
   onQuickView: (product: Product) => void;
 }
 
-type SortOption =
-  | 'recommended'
-  | 'price_asc'
-  | 'price_desc'
-  | 'newest'
-  | 'rating'
-  | 'best_selling';
-
 const PAGE_SIZE = 12;
 
 export const CatalogPage: React.FC<CatalogPageProps> = ({
-  initialCategory = 'All',
-  initialSubCategory = 'All',
-  initialSearchQuery = '',
+  filterState,
+  searchTriggerToken,
+  onFilterChange,
+  onBack,
   onSelectProduct,
   onQuickView,
 }) => {
   const { products, usingDemoFallback } = useShop();
 
-  const [selectedCategory, setSelectedCategory] = useState(initialCategory || 'All');
-  const [selectedSubCategory, setSelectedSubCategory] = useState(initialSubCategory || 'All');
-  const [searchTerm, setSearchTerm] = useState(initialSearchQuery || '');
-  const [selectedBrand, setSelectedBrand] = useState('All');
-  const [selectedSize, setSelectedSize] = useState('All');
-  const [selectedColor, setSelectedColor] = useState('All');
-  const [maxPrice, setMaxPrice] = useState(25000);
-  const [minDiscount, setMinDiscount] = useState(0);
-  const [minRating, setMinRating] = useState(0);
-  const [inStockOnly, setInStockOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<SortOption>('recommended');
-  const [page, setPage] = useState(1);
+  const {
+    category: selectedCategory,
+    subCategory: selectedSubCategory,
+    searchTerm,
+    brand: selectedBrand,
+    size: selectedSize,
+    color: selectedColor,
+    maxPrice,
+    minDiscount,
+    minRating,
+    inStockOnly,
+    sortBy,
+    page,
+  } = filterState;
+
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [nlHint, setNlHint] = useState<string | null>(null);
+  const lastParsedTokenRef = useRef<number>(0);
 
-  useEffect(() => {
-    setSelectedCategory(initialCategory || 'All');
-    setSelectedSubCategory(initialSubCategory || 'All');
-    setPage(1);
-  }, [initialCategory, initialSubCategory]);
+  const updateFilters = (
+    patch: Partial<CatalogFilterState>,
+    historyMode: 'push' | 'replace' = 'replace'
+  ) => {
+    onFilterChange({ ...filterState, ...patch }, historyMode);
+  };
 
-  // Parse natural-language search queries (e.g. "Show black hoodies under 1,000 rupees")
+  // Parse natural-language search queries only when a new search is triggered (never on Back restoration)
   useEffect(() => {
-    setSearchTerm(initialSearchQuery || '');
-    setPage(1);
-    if (!initialSearchQuery?.trim()) {
+    if (!searchTriggerToken || searchTriggerToken === lastParsedTokenRef.current) {
+      return;
+    }
+    lastParsedTokenRef.current = searchTriggerToken;
+
+    const queryText = filterState.searchTerm.trim();
+    if (!queryText) {
       setNlHint(null);
       return;
     }
 
-    const q = initialSearchQuery.toLowerCase();
+    const q = queryText.toLowerCase();
     const underMatch = q.match(/(?:under|below|less than|within|max)\s*₹?\s*([\d,]+)/);
+    let nextState = filterState;
     if (underMatch?.[1]) {
       const parsedPrice = Number(underMatch[1].replace(/,/g, ''));
       if (parsedPrice > 0 && parsedPrice <= 25000) {
-        setMaxPrice(parsedPrice);
+        nextState = { ...filterState, maxPrice: parsedPrice, page: 1 };
+        onFilterChange(nextState, 'replace');
       }
     }
 
-    // Call server Gemini parser for subtle queries when available
+    let cancelled = false;
     fetch('/api/ai/parse-search', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: initialSearchQuery }),
+      body: JSON.stringify({ query: queryText }),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then(
@@ -86,22 +93,26 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           maxPrice?: number;
           keywords?: string[];
         } | null) => {
-          if (!parsed) return;
+          if (cancelled || !parsed) return;
           const hints: string[] = [];
+          const patch: Partial<CatalogFilterState> = { page: 1 };
           if (parsed.maxPrice && parsed.maxPrice > 0) {
-            setMaxPrice(Math.min(25000, Math.round(parsed.maxPrice)));
+            patch.maxPrice = Math.min(25000, Math.round(parsed.maxPrice));
             hints.push(`Under ₹${parsed.maxPrice.toLocaleString('en-IN')}`);
           }
           if (parsed.color) {
-            setSelectedColor(parsed.color);
+            patch.color = parsed.color;
             hints.push(parsed.color);
           }
           if (parsed.category && ['Clothing', 'Footwear', 'Accessories', 'Bags', 'Grooming'].includes(parsed.category)) {
-            setSelectedCategory(parsed.category);
+            patch.category = parsed.category;
             hints.push(parsed.category);
           }
           if (parsed.keywords?.length) {
-            setSearchTerm(parsed.keywords.join(' '));
+            patch.searchTerm = parsed.keywords.join(' ');
+          }
+          if (Object.keys(patch).length > 1) {
+            onFilterChange({ ...nextState, ...patch }, 'replace');
           }
           if (hints.length > 0) {
             setNlHint(`Applied smart filters: ${hints.join(' · ')}`);
@@ -111,7 +122,11 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
       .catch(() => {
         // Local filter matching continues seamlessly
       });
-  }, [initialSearchQuery]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchTriggerToken]);
 
   const allBrands = useMemo(
     () => ['All', ...Array.from(new Set(products.map((p) => p.brand))).sort()],
@@ -222,18 +237,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
   const paginatedProducts = filteredProducts.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const resetAllFilters = () => {
-    setSelectedCategory('All');
-    setSelectedSubCategory('All');
-    setSelectedBrand('All');
-    setSelectedColor('All');
-    setSelectedSize('All');
-    setMaxPrice(25000);
-    setMinDiscount(0);
-    setMinRating(0);
-    setInStockOnly(false);
-    setSearchTerm('');
     setNlHint(null);
-    setPage(1);
+    onFilterChange({ ...DEFAULT_CATALOG_FILTERS }, 'replace');
   };
 
   const FilterPanel = (
@@ -259,11 +264,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             <button
               key={cat}
               type="button"
-              onClick={() => {
-                setSelectedCategory(cat);
-                setSelectedSubCategory('All');
-                setPage(1);
-              }}
+              onClick={() =>
+                updateFilters({ category: cat, subCategory: 'All', page: 1 }, 'push')
+              }
               className={`block w-full text-left px-2.5 py-1.5 text-sm transition-colors ${
                 selectedCategory === cat
                   ? 'bg-[#18181B] text-white font-medium'
@@ -283,10 +286,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         </label>
         <select
           value={selectedSubCategory}
-          onChange={(e) => {
-            setSelectedSubCategory(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ subCategory: e.target.value, page: 1 }, 'push')
+          }
           className="w-full px-3 py-2 text-sm bg-white border border-[#D4CCB9] text-[#18181B]"
         >
           {subCategoriesForCategory.map((sub) => (
@@ -311,10 +313,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           max={25000}
           step={250}
           value={maxPrice}
-          onChange={(e) => {
-            setMaxPrice(Number(e.target.value));
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ maxPrice: Number(e.target.value), page: 1 })
+          }
           className="w-full accent-[#18181B]"
         />
       </div>
@@ -326,10 +327,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         </label>
         <select
           value={selectedBrand}
-          onChange={(e) => {
-            setSelectedBrand(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ brand: e.target.value, page: 1 })
+          }
           className="w-full px-3 py-2 text-sm bg-white border border-[#D4CCB9] text-[#18181B]"
         >
           {allBrands.map((b) => (
@@ -347,10 +347,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         </label>
         <select
           value={selectedColor}
-          onChange={(e) => {
-            setSelectedColor(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ color: e.target.value, page: 1 })
+          }
           className="w-full px-3 py-2 text-sm bg-white border border-[#D4CCB9] text-[#18181B]"
         >
           {allColors.map((c) => (
@@ -368,10 +367,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         </label>
         <select
           value={selectedSize}
-          onChange={(e) => {
-            setSelectedSize(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ size: e.target.value, page: 1 })
+          }
           className="w-full px-3 py-2 text-sm bg-white border border-[#D4CCB9] text-[#18181B]"
         >
           {allSizes.map((s) => (
@@ -390,10 +388,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           </label>
           <select
             value={minDiscount}
-            onChange={(e) => {
-              setMinDiscount(Number(e.target.value));
-              setPage(1);
-            }}
+            onChange={(e) =>
+              updateFilters({ minDiscount: Number(e.target.value), page: 1 })
+            }
             className="w-full px-2.5 py-2 text-xs bg-white border border-[#D4CCB9]"
           >
             <option value={0}>Any</option>
@@ -409,10 +406,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           </label>
           <select
             value={minRating}
-            onChange={(e) => {
-              setMinRating(Number(e.target.value));
-              setPage(1);
-            }}
+            onChange={(e) =>
+              updateFilters({ minRating: Number(e.target.value), page: 1 })
+            }
             className="w-full px-2.5 py-2 text-xs bg-white border border-[#D4CCB9]"
           >
             <option value={0}>Any</option>
@@ -427,10 +423,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         <input
           type="checkbox"
           checked={inStockOnly}
-          onChange={(e) => {
-            setInStockOnly(e.target.checked);
-            setPage(1);
-          }}
+          onChange={(e) =>
+            updateFilters({ inStockOnly: e.target.checked, page: 1 })
+          }
           className="w-4 h-4 accent-[#18181B]"
         />
         <span>In-stock pieces only</span>
@@ -440,6 +435,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-10 sm:py-14">
+      <BackButton onClick={onBack} className="mb-5" />
+
       {/* Header Banner */}
       <div className="border-b border-[#E5DFD3] pb-6 mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
@@ -463,17 +460,16 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
             <input
               type="text"
               value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) =>
+                updateFilters({ searchTerm: e.target.value, page: 1 })
+              }
               placeholder="Filter within results..."
               className="text-sm bg-transparent focus:outline-none w-44 sm:w-56"
             />
             {searchTerm && (
               <button
                 type="button"
-                onClick={() => setSearchTerm('')}
+                onClick={() => updateFilters({ searchTerm: '', page: 1 })}
                 aria-label="Clear filter text"
                 className="text-[#6B655D] hover:text-[#18181B]"
               >
@@ -494,7 +490,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           <select
             aria-label="Sort products"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortOption)}
+            onChange={(e) =>
+              updateFilters({ sortBy: e.target.value as CatalogSortOption })
+            }
             className="px-3.5 py-2.5 bg-white border border-[#D4CCB9] text-xs uppercase tracking-[0.1em] text-[#18181B]"
           >
             <option value="recommended">Sort: Recommended</option>
@@ -571,7 +569,10 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
                   <button
                     type="button"
                     disabled={page === 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    onClick={() => {
+                      updateFilters({ page: Math.max(1, page - 1) });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
                     className="px-4 py-2 border border-[#D4CCB9] text-xs uppercase tracking-[0.12em] disabled:opacity-40"
                   >
                     Previous
@@ -582,7 +583,10 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
                   <button
                     type="button"
                     disabled={page === totalPages}
-                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    onClick={() => {
+                      updateFilters({ page: Math.min(totalPages, page + 1) });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
                     className="px-4 py-2 border border-[#D4CCB9] text-xs uppercase tracking-[0.12em] disabled:opacity-40"
                   >
                     Next

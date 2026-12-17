@@ -1,13 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, CreditCard, Lock, Truck } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useShop } from '../context/ShopContext';
 import { AppRoute } from '../components/Header';
 import { Order, PaymentMethod } from '../types/shop';
+import { BackButton } from '../components/BackButton';
+import { CheckoutDraftState } from '../lib/navigation';
 
 interface CheckoutPageProps {
   onNavigate: (route: AppRoute) => void;
+  onBack: () => void;
+  step: 1 | 2 | 3;
+  onStepChange: (nextStep: 1 | 2 | 3) => void;
+  draft: CheckoutDraftState;
+  onDraftChange: (updater: (prev: CheckoutDraftState) => CheckoutDraftState) => void;
 }
 
 declare global {
@@ -27,7 +34,14 @@ async function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
+export const CheckoutPage: React.FC<CheckoutPageProps> = ({
+  onNavigate,
+  onBack,
+  step,
+  onStepChange,
+  draft,
+  onDraftChange,
+}) => {
   const {
     user,
     cart,
@@ -41,20 +55,38 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
     showToast,
   } = useShop();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [selectedAddressId, setSelectedAddressId] = useState<string>(addresses[0]?.id || 'new');
+  const {
+    selectedAddressId,
+    fullName,
+    phone,
+    line1,
+    city,
+    stateName,
+    postalCode,
+    deliveryOption,
+    couponInput,
+    appliedCouponCode,
+    paymentMethod,
+  } = draft;
 
-  const [fullName, setFullName] = useState(user?.displayName || '');
-  const [phone, setPhone] = useState('');
-  const [line1, setLine1] = useState('');
-  const [city, setCity] = useState('');
-  const [stateName, setStateName] = useState('');
-  const [postalCode, setPostalCode] = useState('');
+  const setDraftField = <K extends keyof CheckoutDraftState>(
+    key: K,
+    value: CheckoutDraftState[K]
+  ) => {
+    onDraftChange((prev) => ({ ...prev, [key]: value }));
+  };
 
-  const [deliveryOption, setDeliveryOption] = useState<'Standard' | 'Express' | 'Atelier Concierge'>('Standard');
-  const [couponInput, setCouponInput] = useState('');
-  const [appliedCouponCode, setAppliedCouponCode] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('COD');
+  useEffect(() => {
+    if (addresses.length > 0 && selectedAddressId === 'new' && !line1) {
+      setDraftField('selectedAddressId', addresses[0].id);
+    }
+  }, [addresses]);
+
+  useEffect(() => {
+    if (user?.displayName && !fullName) {
+      setDraftField('fullName', user.displayName);
+    }
+  }, [user?.displayName]);
 
   const [placingOrder, setPlacingOrder] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
@@ -121,7 +153,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
       );
       return;
     }
-    setAppliedCouponCode(match.code);
+    setDraftField('appliedCouponCode', match.code);
     showToast(`Applied ${match.code} (${match.description}).`, 'success');
   };
 
@@ -346,7 +378,8 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
 
   if (confirmedOrder) {
     return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-8 py-14">
+      <div className="max-w-3xl mx-auto px-4 sm:px-8 py-12 sm:py-14">
+        <BackButton onClick={() => onNavigate('shop')} className="mb-6" />
         <div className="bg-[#F1EDE4] border border-[#DED7CA] p-8 sm:p-10 space-y-6">
           <div className="flex items-center gap-3 text-[#7D612C]">
             <CheckCircle2 className="w-7 h-7" />
@@ -412,24 +445,28 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
 
   if (cart.length === 0) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-20 text-center">
-        <h1 className="font-serif text-3xl text-[#18181B]">Your shopping bag is empty</h1>
-        <p className="text-sm text-[#6B655D] mt-2 mb-6">
-          Add garments or accessories before proceeding to checkout.
-        </p>
-        <button
-          type="button"
-          onClick={() => onNavigate('shop')}
-          className="px-6 py-3 bg-[#18181B] text-white text-xs uppercase tracking-[0.15em]"
-        >
-          Explore Collection
-        </button>
+      <div className="max-w-xl mx-auto px-4 py-12 sm:py-16">
+        <BackButton onClick={onBack} className="mb-6" />
+        <div className="py-8 text-center">
+          <h1 className="font-serif text-3xl text-[#18181B]">Your shopping bag is empty</h1>
+          <p className="text-sm text-[#6B655D] mt-2 mb-6">
+            Add garments or accessories before proceeding to checkout.
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('shop')}
+            className="px-6 py-3 bg-[#18181B] text-white text-xs uppercase tracking-[0.15em]"
+          >
+            Explore Collection
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-12">
+      <BackButton onClick={onBack} className="mb-5" />
       <div className="border-b border-[#E5DFD3] pb-6 mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.22em] text-[#7D612C] mb-1">
@@ -473,7 +510,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
               <button
                 key={s.n}
                 type="button"
-                onClick={() => setStep(s.n)}
+                onClick={() => onStepChange(s.n)}
                 className={`py-3 px-3 text-xs uppercase tracking-[0.12em] border text-center transition-colors ${
                   step === s.n
                     ? 'bg-[#18181B] text-white border-[#18181B]'
@@ -503,7 +540,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                           type="radio"
                           name="address"
                           checked={selectedAddressId === addr.id}
-                          onChange={() => setSelectedAddressId(addr.id)}
+                          onChange={() => setDraftField('selectedAddressId', addr.id)}
                           className="accent-[#18181B]"
                         />
                         <span className="text-xs uppercase tracking-wider font-semibold text-[#7D612C]">
@@ -521,7 +558,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                       type="radio"
                       name="address"
                       checked={selectedAddressId === 'new'}
-                      onChange={() => setSelectedAddressId('new')}
+                      onChange={() => setDraftField('selectedAddressId', 'new')}
                       className="accent-[#18181B]"
                     />
                     <span>Enter a different delivery address</span>
@@ -535,14 +572,14 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                     <input
                       type="text"
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
+                      onChange={(e) => setDraftField('fullName', e.target.value)}
                       placeholder="Recipient Full Name"
                       className="px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                     />
                     <input
                       type="tel"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
+                      onChange={(e) => setDraftField('phone', e.target.value)}
                       placeholder="Mobile Number"
                       className="px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                     />
@@ -550,7 +587,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                   <input
                     type="text"
                     value={line1}
-                    onChange={(e) => setLine1(e.target.value)}
+                    onChange={(e) => setDraftField('line1', e.target.value)}
                     placeholder="Street Address, Building / Flat"
                     className="w-full px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                   />
@@ -558,21 +595,21 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                     <input
                       type="text"
                       value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                      onChange={(e) => setDraftField('city', e.target.value)}
                       placeholder="City"
                       className="px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                     />
                     <input
                       type="text"
                       value={stateName}
-                      onChange={(e) => setStateName(e.target.value)}
+                      onChange={(e) => setDraftField('stateName', e.target.value)}
                       placeholder="State"
                       className="px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                     />
                     <input
                       type="text"
                       value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value)}
+                      onChange={(e) => setDraftField('postalCode', e.target.value)}
                       placeholder="PIN Code"
                       className="px-3.5 py-2.5 text-sm bg-white border border-[#D4CCB9]"
                     />
@@ -603,7 +640,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setDeliveryOption(opt.id)}
+                      onClick={() => setDraftField('deliveryOption', opt.id)}
                       className={`p-3.5 border text-left transition-colors ${
                         deliveryOption === opt.id
                           ? 'bg-[#18181B] text-white border-[#18181B]'
@@ -622,7 +659,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
 
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={() => onStepChange(2)}
                 className="w-full py-3.5 bg-[#18181B] text-white text-xs uppercase tracking-[0.16em]"
               >
                 Continue to Review
@@ -665,14 +702,14 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  onClick={onBack}
                   className="px-5 py-3 border border-[#18181B] text-xs uppercase tracking-[0.14em]"
                 >
-                  Edit Address
+                  Back to Address
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStep(3)}
+                  onClick={() => onStepChange(3)}
                   className="flex-1 py-3 bg-[#18181B] text-white text-xs uppercase tracking-[0.16em]"
                 >
                   Proceed to Payment
@@ -697,7 +734,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                         type="radio"
                         name="paymethod"
                         checked={paymentMethod === 'COD'}
-                        onChange={() => setPaymentMethod('COD')}
+                        onChange={() => setDraftField('paymentMethod', 'COD')}
                         className="accent-[#18181B]"
                       />
                       <span className="font-medium text-sm text-[#18181B]">
@@ -722,7 +759,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                         type="radio"
                         name="paymethod"
                         checked={paymentMethod === 'RAZORPAY'}
-                        onChange={() => setPaymentMethod('RAZORPAY')}
+                        onChange={() => setDraftField('paymentMethod', 'RAZORPAY')}
                         className="accent-[#18181B]"
                       />
                       <span className="font-medium text-sm text-[#18181B] inline-flex items-center gap-1.5">
@@ -749,18 +786,27 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={placingOrder || !user || !user.emailVerified}
-                onClick={() => void handlePlaceOrder()}
-                className="w-full py-4 bg-[#18181B] text-white text-xs uppercase tracking-[0.16em] font-semibold hover:bg-[#3F3F46] disabled:opacity-40 transition-colors"
-              >
-                {placingOrder
-                  ? 'Confirming Order...'
-                  : paymentMethod === 'RAZORPAY'
-                  ? `Pay ₹${finalTotal.toLocaleString('en-IN')} with Razorpay`
-                  : `Confirm COD Order (₹${finalTotal.toLocaleString('en-IN')})`}
-              </button>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="px-5 py-4 border border-[#18181B] text-xs uppercase tracking-[0.14em]"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={placingOrder || !user || !user.emailVerified}
+                  onClick={() => void handlePlaceOrder()}
+                  className="flex-1 py-4 bg-[#18181B] text-white text-xs uppercase tracking-[0.16em] font-semibold hover:bg-[#3F3F46] disabled:opacity-40 transition-colors"
+                >
+                  {placingOrder
+                    ? 'Confirming Order...'
+                    : paymentMethod === 'RAZORPAY'
+                    ? `Pay ₹${finalTotal.toLocaleString('en-IN')} with Razorpay`
+                    : `Confirm COD Order (₹${finalTotal.toLocaleString('en-IN')})`}
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -777,7 +823,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({ onNavigate }) => {
               <input
                 type="text"
                 value={couponInput}
-                onChange={(e) => setCouponInput(e.target.value)}
+                onChange={(e) => setDraftField('couponInput', e.target.value)}
                 placeholder="Promo code (SHERU10 / ATELIER500)"
                 className="flex-1 px-3 py-2 text-xs bg-white border border-[#D4CCB9] uppercase"
               />

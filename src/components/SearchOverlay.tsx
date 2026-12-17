@@ -3,6 +3,7 @@ import { Camera, Loader2, Mic, MicOff, Search, X } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
 import { Product } from '../types/shop';
 import { SheruProductVisual } from './SheruProductVisual';
+import { BackButton } from './BackButton';
 
 interface SearchOverlayProps {
   open: boolean;
@@ -221,15 +222,8 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
       className="fixed inset-0 z-50 bg-[#18181B]/60 backdrop-blur-sm flex items-start justify-center pt-10 sm:pt-16 px-4 overflow-y-auto pb-12"
     >
       <div className="bg-[#F8F6F2] w-full max-w-4xl border border-[#DED7CA] shadow-2xl p-6 sm:p-8">
-        <div className="flex items-center justify-between border-b border-[#E5DFD3] pb-4 mb-6">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.2em] text-[#7D612C]">
-              Universal Search
-            </p>
-            <h2 className="font-serif text-2xl sm:text-3xl text-[#18181B]">
-              Text, Voice & Visual Atelier Search
-            </h2>
-          </div>
+        <div className="flex items-center justify-between mb-3">
+          <BackButton onClick={onClose} className="px-3 py-1.5" />
           <button
             type="button"
             onClick={onClose}
@@ -238,6 +232,14 @@ export const SearchOverlay: React.FC<SearchOverlayProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+        <div className="border-b border-[#E5DFD3] pb-4 mb-6">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-[#7D612C]">
+            Universal Search
+          </p>
+          <h2 className="font-serif text-2xl sm:text-3xl text-[#18181B]">
+            Text, Voice & Visual Atelier Search
+          </h2>
         </div>
 
         {/* Text + Voice + Image Search Input Row */}
