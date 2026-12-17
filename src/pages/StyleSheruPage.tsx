@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { COLOR_HEX_MAP, SHERU_ASSETS } from '../data/demoCatalog';
+import { SHERU_ASSETS } from '../data/demoCatalog';
 import { useShop } from '../context/ShopContext';
 import { Product, SavedOutfit } from '../types/shop';
 import { SheruProductVisual } from '../components/SheruProductVisual';
@@ -322,23 +322,6 @@ export const StyleSheruPage: React.FC<StyleSheruPageProps> = ({ preselectedProdu
     }
   };
 
-  const topHex = selection.top ? COLOR_HEX_MAP[selection.top.color] || '#F4EFE6' : undefined;
-  const outerHex = selection.outerwear
-    ? COLOR_HEX_MAP[selection.outerwear.color] || '#3F3F46'
-    : undefined;
-  const bottomHex = selection.bottom
-    ? COLOR_HEX_MAP[selection.bottom.color] || '#C9B99F'
-    : undefined;
-  const shoeHex = selection.footwear
-    ? COLOR_HEX_MAP[selection.footwear.color] || '#B68553'
-    : undefined;
-  const watchHex = selection.watch
-    ? COLOR_HEX_MAP[selection.watch.color] || '#B89758'
-    : undefined;
-  const beltHex = selection.belt
-    ? COLOR_HEX_MAP[selection.belt.color] || '#9A5B2C'
-    : undefined;
-
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-10 sm:py-14">
       {/* Page Title */}
@@ -387,103 +370,6 @@ export const StyleSheruPage: React.FC<StyleSheruPageProps> = ({ preselectedProdu
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover object-top"
               />
-
-              {/* Coordinated Interactive SVG Garment Layer Silhouette Indicator */}
-              <div className="absolute bottom-3 left-3 right-3 bg-[#F8F6F2]/94 backdrop-blur-sm border border-[#DED7CA] p-3.5">
-                <div className="flex items-center gap-4">
-                  {/* Live Layered Vector Outfit Silhouette synced to chosen garments & colors */}
-                  <svg
-                    viewBox="0 0 120 175"
-                    className="w-20 h-28 shrink-0 bg-[#EFEAE0] border border-[#DED7CA]"
-                    aria-label="Live colour and layer preview of selected outfit"
-                  >
-                    {/* Sheru Lion Mane & Head Identity (Preserved) */}
-                    <circle cx="60" cy="24" r="16" fill="#EAE2D3" stroke="#C9B99F" strokeWidth="1" />
-                    <circle cx="60" cy="24" r="11" fill="#F8F6F2" />
-                    {/* Black Aviator Sunglasses */}
-                    <rect
-                      x="50"
-                      y="19"
-                      width="8.5"
-                      height="5.5"
-                      rx="2"
-                      fill={selection.sunglasses ? COLOR_HEX_MAP[selection.sunglasses.color] || '#18181B' : '#18181B'}
-                    />
-                    <rect
-                      x="61.5"
-                      y="19"
-                      width="8.5"
-                      height="5.5"
-                      rx="2"
-                      fill={selection.sunglasses ? COLOR_HEX_MAP[selection.sunglasses.color] || '#18181B' : '#18181B'}
-                    />
-                    <line x1="58.5" y1="21" x2="61.5" y2="21" stroke="#A68446" strokeWidth="1" />
-                    {/* Signature Gold Chain */}
-                    <path d="M52 38 Q60 46 68 38" fill="none" stroke="#B89758" strokeWidth="1.8" />
-
-                    {/* Top Layer (Shirt / Hoodie / Polo) */}
-                    <path
-                      d="M40 44 L80 44 L86 92 L34 92 Z"
-                      fill={topHex || '#E8E2D6'}
-                      stroke="#18181B"
-                      strokeOpacity="0.25"
-                    />
-                    {/* Outerwear Layer (Jacket / Blazer / Coat) */}
-                    {outerHex && (
-                      <path
-                        d="M36 43 L52 43 L52 98 L31 98 Z M68 43 L84 43 L89 98 L68 98 Z"
-                        fill={outerHex}
-                        stroke="#18181B"
-                        strokeOpacity="0.3"
-                      />
-                    )}
-                    {/* Belt */}
-                    {beltHex && <rect x="37" y="90" width="46" height="4" fill={beltHex} />}
-                    {/* Watch Accent on Wrist */}
-                    {watchHex && <rect x="28" y="84" width="6" height="4" rx="1" fill={watchHex} />}
-
-                    {/* Bottoms (Trousers / Jeans / Shorts) */}
-                    <path
-                      d="M38 94 L82 94 L80 152 L63 152 L60 116 L57 152 L40 152 Z"
-                      fill={bottomHex || '#D4CCB9'}
-                      stroke="#18181B"
-                      strokeOpacity="0.25"
-                    />
-                    {/* Footwear */}
-                    <rect
-                      x="38"
-                      y="153"
-                      width="18"
-                      height="9"
-                      rx="2"
-                      fill={shoeHex || '#6B655D'}
-                    />
-                    <rect
-                      x="64"
-                      y="153"
-                      width="18"
-                      height="9"
-                      rx="2"
-                      fill={shoeHex || '#6B655D'}
-                    />
-                  </svg>
-
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-[10px] uppercase tracking-[0.16em] text-[#7D612C]">
-                      Virtual Styling Preview
-                    </p>
-                    <p className="font-serif text-lg text-[#18181B] leading-tight">
-                      {selectedList.length} Piece{selectedList.length === 1 ? '' : 's'} Equipped
-                    </p>
-                    <p className="text-[11px] text-[#6B655D] leading-snug">
-                      Live layered preview combines Sheru Bhai&apos;s portrait with exact selected garment colours and silhouettes.
-                    </p>
-                    <p className="font-mono tabular-nums text-xs font-semibold text-[#18181B]">
-                      Look Total: ₹{totalPrice.toLocaleString('en-IN')}
-                    </p>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
 

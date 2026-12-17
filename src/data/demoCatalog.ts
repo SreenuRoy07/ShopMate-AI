@@ -9,6 +9,130 @@ export const SHERU_ASSETS = {
   groomingFootwear: '/src/assets/images/sheru_grooming_footwear_1797527103410.jpg',
 } as const;
 
+export const SHERU_FULL_BODY_ASSETS = {
+  ivoryCasual: '/src/assets/images/sheru_full_ivory_casual_1797529934144.jpg',
+  espressoBlazer: '/src/assets/images/sheru_full_espresso_blazer_1797529932492.jpg',
+  charcoalOvercoat: '/src/assets/images/sheru_full_charcoal_overcoat_1797529934360.jpg',
+  creamStreetwear: '/src/assets/images/sheru_full_cream_streetwear_1797529933585.jpg',
+  noirPolo: '/src/assets/images/sheru_full_noir_polo_1797529934294.jpg',
+  ivoryBandhgala: '/src/assets/images/sheru_full_ivory_bandhgala_1797529933608.jpg',
+} as const;
+
+export interface VerifiedSheruLook {
+  id: string;
+  title: string;
+  occasion: string;
+  imageUrl: string;
+  items: {
+    outerwear?: { id: string; colors: string[] };
+    top?: { id: string; colors: string[] };
+    bottom?: { id: string; colors: string[] };
+    footwear: { id: string; colors: string[] };
+    watch?: { id: string; colors: string[] };
+    sunglasses?: { id: string; colors: string[] };
+    belt?: { id: string; colors: string[] };
+    accessory?: { id: string; colors: string[] };
+  };
+  altText: string;
+}
+
+export const VERIFIED_SHERU_LOOKS: VerifiedSheruLook[] = [
+  {
+    id: 'look_ivory_casual',
+    title: 'Colaba Ivory Smart Casual',
+    occasion: 'Smart Casual / Gallery',
+    imageUrl: SHERU_FULL_BODY_ASSETS.ivoryCasual,
+    items: {
+      top: { id: 'prod_ivory_oxford_shirt', colors: ['Ivory', 'White'] },
+      bottom: { id: 'prod_sand_pleated_trousers', colors: ['Sand'] },
+      footwear: { id: 'prod_tan_suede_loafers', colors: ['Tan'] },
+      belt: { id: 'prod_cognac_dress_belt', colors: ['Cognac'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in an ivory Supima Oxford shirt, sand pleated trousers, cognac belt, gold watch, black aviators, and tan suede loafers.',
+  },
+  {
+    id: 'look_espresso_blazer',
+    title: 'Savile Espresso Tailoring',
+    occasion: 'Formal / Boardroom',
+    imageUrl: SHERU_FULL_BODY_ASSETS.espressoBlazer,
+    items: {
+      outerwear: { id: 'prod_espresso_double_blazer', colors: ['Espresso'] },
+      top: { id: 'prod_poplin_formal_shirt', colors: ['Ivory', 'White'] },
+      bottom: { id: 'prod_sand_pleated_trousers', colors: ['Charcoal'] },
+      footwear: { id: 'prod_espresso_oxford_shoes', colors: ['Espresso'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in an espresso double-breasted wool blazer, ivory dress shirt, charcoal wool trousers, gold chronograph, black aviators, and espresso Oxford shoes.',
+  },
+  {
+    id: 'look_charcoal_overcoat',
+    title: 'Travertine Charcoal Overcoat',
+    occasion: 'Smart Casual / Gallery',
+    imageUrl: SHERU_FULL_BODY_ASSETS.charcoalOvercoat,
+    items: {
+      outerwear: { id: 'prod_charcoal_overcoat', colors: ['Charcoal', 'Black'] },
+      top: { id: 'prod_supima_crew_tee', colors: ['Ivory'] },
+      bottom: { id: 'prod_sand_pleated_trousers', colors: ['Charcoal'] },
+      footwear: { id: 'prod_suede_chelsea_boots', colors: ['Sand'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in a charcoal virgin wool overcoat, ivory crewneck tee, charcoal tailored trousers, gold watch, black aviators, and sand suede Chelsea boots.',
+  },
+  {
+    id: 'look_cream_streetwear',
+    title: 'Atelier Cream Streetwear',
+    occasion: 'College / Streetwear',
+    imageUrl: SHERU_FULL_BODY_ASSETS.creamStreetwear,
+    items: {
+      top: { id: 'prod_cream_heavy_hoodie', colors: ['Cream'] },
+      bottom: { id: 'prod_charcoal_denim_jeans', colors: ['Charcoal', 'Black'] },
+      footwear: { id: 'prod_white_leather_sneakers', colors: ['White', 'Cream'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in a cream heavyweight box hoodie, charcoal tapered selvedge denim, white leather minimalist sneakers, gold watch, and black aviators.',
+  },
+  {
+    id: 'look_noir_polo',
+    title: 'Noir Merino Evening',
+    occasion: 'Smart Casual / Gallery',
+    imageUrl: SHERU_FULL_BODY_ASSETS.noirPolo,
+    items: {
+      top: { id: 'prod_cashmere_knit_polo', colors: ['Black'] },
+      bottom: { id: 'prod_sand_pleated_trousers', colors: ['Sand'] },
+      footwear: { id: 'prod_tan_suede_loafers', colors: ['Tan'] },
+      belt: { id: 'prod_cognac_dress_belt', colors: ['Cognac'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+      accessory: { id: 'prod_vermeil_cuban_chain', colors: ['Gold'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in a black merino-silk knit polo, sand pleated trousers, cognac belt, gold watch, curb chain, black aviators, and tan suede loafers.',
+  },
+  {
+    id: 'look_ivory_bandhgala',
+    title: 'Deccan Heritage Bandhgala',
+    occasion: 'Festive / Evening',
+    imageUrl: SHERU_FULL_BODY_ASSETS.ivoryBandhgala,
+    items: {
+      outerwear: { id: 'prod_bandhgala_ivory_kurta', colors: ['Ivory', 'Cream'] },
+      footwear: { id: 'prod_espresso_oxford_shoes', colors: ['Espresso'] },
+      watch: { id: 'prod_gold_onyx_chronograph', colors: ['Gold'] },
+      sunglasses: { id: 'prod_signature_aviators', colors: ['Black'] },
+    },
+    altText:
+      'Full-body portrait of Sheru Bhai in an ivory silk-cotton Bandhgala jacket with tailored trousers, gold chronograph, black aviators, and dark burnished leather loafers.',
+  },
+];
+
 export const COLOR_HEX_MAP: Record<string, string> = {
   Black: '#18181B',
   Charcoal: '#3F3F46',

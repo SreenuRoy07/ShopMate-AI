@@ -512,6 +512,27 @@ app.post('/api/ai/style-sheru', rateLimit(25, 60_000), async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Style Sheru Live Outfit Image Generation Endpoint
+// ---------------------------------------------------------------------------
+app.post('/api/ai/generate-outfit-look', rateLimit(20, 60_000), (req, res) => {
+  const { items } = req.body as {
+    items?: Array<{ slot: string; name: string; color: string }>;
+  };
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({
+      error: 'Select at least one garment or footwear item before generating a look.',
+    });
+  }
+
+  return res.status(503).json({
+    code: 'IMAGE_GENERATION_UNAVAILABLE',
+    error:
+      'Custom AI outfit image rendering is unavailable because a billing-enabled Gemini image API key was not enabled. Choose one of Sheru Bhai’s 6 verified full-body looks to display an authentic head-to-toe outfit photograph.',
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Natural-Language Search Query Parser (Gemini 4 Hydrogen)
 // ---------------------------------------------------------------------------
 app.post('/api/ai/parse-search', rateLimit(30, 60_000), async (req, res) => {
